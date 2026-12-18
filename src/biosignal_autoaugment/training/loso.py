@@ -133,7 +133,7 @@ def _logged_subjects(path):
 def _append_row(path, row):
     """Append one fold, unless that subject is already in the file
     (protects against duplicates when a run is restarted or runs twice)."""
-    if row["subject"] in _done_subjects(path):
+    if str(row["subject"]) in _done_subjects(path):     # the CSV stores subject IDs as text
         warnings.warn(f"{row['subject']} already in {os.path.basename(path)}; not written again")
         return False
     new_file = not os.path.exists(path)
@@ -169,7 +169,7 @@ def robustness_rows(model, X_test, y_test, device, targets, subject_index,
 
 def _append_robust(path, subject, rows):
     """Append the corrupted-test rows of one fold, unless the subject is already in the file."""
-    if subject in _done_subjects(path):
+    if str(subject) in _done_subjects(path):
         return
     new_file = not os.path.exists(path)
     with open(path, "a", newline="") as f:
@@ -226,7 +226,7 @@ def run_loso(X, y, groups, make_model, transform=None, cfg=None, results_csv=Non
 
     rows = []
     for subject in todo:
-        if subject in done:
+        if str(subject) in done:                          # done holds IDs as text (from the CSV)
             continue
         start = time.time()
         fold_seed = cfg.seed + all_subjects.index(subject)   # same seed per subject on every run

@@ -61,6 +61,23 @@ def test_loso_runs_saves_and_resumes(tiny_data, tmp_path):
     assert again == []                                         # all folds already done
 
 
+def test_resume_with_numeric_subject_ids(tiny_data, tmp_path):
+    """PainMonit uses integer subject IDs; the CSV stores them as text. A restart
+    must still skip finished subjects and write no duplicates (also for robustness)."""
+    X, y, _ = tiny_data
+    groups = np.repeat(np.arange(3), 8)
+    csv_path = str(tmp_path / "results.csv")
+    kw = dict(cfg=FAST, results_csv=csv_path, verbose=False, robustness={"all": [0, 1, 2]})
+    run_loso(X, y, groups, lambda: Conv1D(), subjects=[0], **kw)
+    again = run_loso(X, y, groups, lambda: Conv1D(), **kw)
+    assert [r["subject"] for r in again] == [1, 2]              # subject 0 skipped
+    assert [r["subject"] for r in load_results(csv_path)] == ["0", "1", "2"]
+    with open(csv_path[:-4] + "_robust.csv", newline="") as f:
+        robust_subjects = [row["subject"] for row in csv.DictReader(f)]
+    counts = {sub: robust_subjects.count(sub) for sub in set(robust_subjects)}
+    assert counts == {"0": 20, "1": 20, "2": 20}               # 4 corruptions x 5 SNRs, none written twice
+
+
 def test_loso_with_augmentation_and_subset(tiny_data):
     X, y, groups = tiny_data
     policy = SingleOp(Augmenter(["eda", "ecg", "emg"], seed=0), "window_warp", 0.5)

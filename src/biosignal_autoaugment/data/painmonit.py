@@ -1,7 +1,7 @@
 """PainMonit Experimental Dataset (PMED), converted to the format of BioVid.
 
 Reads the preprocessed PainMonit files (one window per heat stimulus):
-    X_pre.npy      (N, 6, T) or (N, T, 6), float, 10 s windows at 500 Hz
+    X_pre.npy      (N, T, 6, 1) as provided, or (N, T, 6) or (N, 6, T); 10 s windows at 250 Hz
     y_heater.npy   (N, 6) one-hot heater level, or (N,) level 0-5
     subjects.npy   (N,) participant of each window
 Raw channels: 0 = BVP, 1 = EDA (Empatica E4), 2 = respiration, 3 = EDA (RespiBAN),
@@ -24,7 +24,7 @@ CHANNELS = {"eda": 3, "ecg": 4, "emg": 5}       # raw channel of each modality
 N_RAW_CHANNELS = 6
 
 
-def build_painmonit(data_dir, out_path, segment=(2.0, 10.0), fs_in=500, fs_out=256):
+def build_painmonit(data_dir, out_path, segment=(2.0, 10.0), fs_in=250, fs_out=256):
     """Convert the preprocessed PainMonit files to one .npz for load_biovid.
 
     data_dir: folder with X_pre.npy, y_heater.npy and subjects.npy
@@ -37,6 +37,8 @@ def build_painmonit(data_dir, out_path, segment=(2.0, 10.0), fs_in=500, fs_out=2
     import os
 
     X = np.load(os.path.join(data_dir, "X_pre.npy"), mmap_mode="r")
+    while X.ndim > 3 and X.shape[-1] == 1:        # (N, T, 6, 1) -> (N, T, 6)
+        X = X[..., 0]
     y = np.load(os.path.join(data_dir, "y_heater.npy"))
     groups = np.load(os.path.join(data_dir, "subjects.npy"))
 

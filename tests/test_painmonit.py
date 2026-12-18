@@ -6,7 +6,7 @@ import pytest
 from biosignal_autoaugment.data import build_painmonit, load_biovid
 
 
-def _write(tmp_path, channels_last=False, one_hot=True, n=24, fs=500, seconds=10):
+def _write(tmp_path, channels_last=False, one_hot=True, n=24, fs=250, seconds=10, trailing_axis=False):
     t = np.arange(fs * seconds) / fs
     X = np.zeros((n, 6, len(t)), dtype=np.float32)
     for c in range(6):
@@ -14,16 +14,18 @@ def _write(tmp_path, channels_last=False, one_hot=True, n=24, fs=500, seconds=10
     level = np.tile(np.arange(6), n // 6)
     y = np.eye(6, dtype=np.float32)[level] if one_hot else level
     subjects = np.repeat(np.arange(n // 6), 6)
-    np.save(tmp_path / "X_pre.npy", np.moveaxis(X, 1, 2) if channels_last else X)
+    X = np.moveaxis(X, 1, 2) if channels_last else X
+    np.save(tmp_path / "X_pre.npy", X[..., None] if trailing_axis else X)
     np.save(tmp_path / "y_heater.npy", y)
     np.save(tmp_path / "subjects.npy", subjects)
     return level, subjects
 
 
-@pytest.mark.parametrize("channels_last", [False, True])
+@pytest.mark.parametrize("channels_last, trailing_axis", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("one_hot", [True, False])
-def test_build_painmonit(tmp_path, channels_last, one_hot):
-    level, subjects = _write(tmp_path, channels_last, one_hot)
+def test_build_painmonit(tmp_path, channels_last, trailing_axis, one_hot):
+    """(True, True) is the layout of the provided file: (N, 2500, 6, 1), 10 s at 250 Hz."""
+    level, subjects = _write(tmp_path, channels_last, one_hot, trailing_axis=trailing_axis)
     out = tmp_path / "painmonit.npz"
     assert build_painmonit(tmp_path, out) == 24
     d = np.load(out)

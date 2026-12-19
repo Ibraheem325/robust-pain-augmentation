@@ -40,6 +40,7 @@ class TrainConfig:
     lr_decay: float = 0.9
     decay_every: int = 5
     weight_decay: float = 0.0     # L2 penalty in Adam; 0.0 = Yang et al. setting
+    fusion_lr: float = None       # learning rate of late-fusion weights (fusion_scores); None = lr
     seed: int = 0
     num_workers: int = 0          # parallel augmentation processes, e.g. os.cpu_count() - 2
     deterministic: bool = False   # True = bit-exact GPU results, slightly slower
@@ -73,8 +74,11 @@ def train_model(model, loader, cfg, device, pair_transform=None, auto=None, sele
     lossfn:         optional policy with compute_loss(model, xb, yb, device) that
                     replaces the training loss (Consistency, AugMaxLite).
     """
-    params = list(model.parameters()) + (list(auto.parameters()) if auto is not None else [])
-    optimizer = torch.optim.Adam(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
+    fusion = [model.fusion_scores] if cfg.fusion_lr is not None and hasattr(model, "fusion_scores") else []
+    params = [p for p in model.parameters() if all(p is not f for f in fusion)]
+    params += list(auto.parameters()) if auto is not None else []
+    groups = [{"params": params}] + ([{"params": fusion, "lr": cfg.fusion_lr}] if fusion else [])
+    optimizer = torch.optim.Adam(groups, lr=cfg.lr, weight_decay=cfg.weight_decay)
     scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=cfg.decay_every, gamma=cfg.lr_decay)
     history = []
     for _ in range(cfg.epochs):
@@ -145,6 +149,18 @@ def _append_row(path, row):
     return True
 
 
+@torch.no_grad()
+def branch_accuracies(model, X, y, device, batch_size=500):
+    """Test accuracy of each branch of a late-fusion model on its own."""
+    model.eval()
+    preds = {}
+    for i in range(0, len(X), batch_size):
+        xb = torch.as_tensor(X[i:i + batch_size], dtype=torch.float32).to(device)
+        for name, logits in model.branch_logits(xb).items():
+            preds.setdefault(name, []).append(logits.argmax(1).cpu().numpy())
+    return {name: accuracy(y, np.concatenate(p)) for name, p in preds.items()}
+
+
 def robustness_rows(model, X_test, y_test, device, targets, subject_index,
                     corruptions=None, snrs=None):
     """Accuracy and F1 of a trained model on corrupted copies of the test data.
@@ -196,6 +212,8 @@ def run_loso(X, y, groups, make_model, transform=None, cfg=None, results_csv=Non
     robustness:     optional {target: channel indices}, e.g. {"all": [0, 1, 2], "eda": [0]}.
                     Each fold's model is also tested on corrupted copies of the test
                     subject (see corruptions.py); rows go to <results>_robust.csv
+                    For late-fusion models, the learned fusion weights and the test
+                    accuracy of each branch go to <results>_fusion.jsonl.
     train_X:        optional training data aligned with X, e.g. the shifted windows of
                     load_biovid_shifted (N, versions, channels, time); the test data
                     always come from X. With all_versions=True the model trains on every
@@ -259,6 +277,13 @@ def run_loso(X, y, groups, make_model, transform=None, cfg=None, results_csv=Non
                 rec = selector.probe(model, X[train_idx], y[train_idx], device, seed=fold_seed)
                 with open(choices_log, "a") as f:
                     f.write(json.dumps({"subject": str(subject), **rec}) + "\n")
+        if hasattr(model, "fusion_weights") and results_csv:
+            fusion_log = results_csv[:-4] + "_fusion.jsonl"
+            if str(subject) not in _logged_subjects(fusion_log):
+                rec = {"subject": str(subject), "weights": model.fusion_weights(),
+                       "branch_accuracy": branch_accuracies(model, X[test_idx], y[test_idx], device)}
+                with open(fusion_log, "a") as f:
+                    f.write(json.dumps(rec) + "\n")
         if robustness:
             robust = robustness_rows(model, X[test_idx], y[test_idx], device, robustness,
                                      all_subjects.index(subject))

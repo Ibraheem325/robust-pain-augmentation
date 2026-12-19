@@ -473,3 +473,27 @@ def test_new_policies_in_loso_with_robustness(tiny_data, tmp_path, name, make):
         assert len(recs) == 3 and 0 < recs[0]["mean_clean_share"] < 1 and recs[0]["steps"] > 0
 
 
+
+
+def test_fusion_lr_and_fusion_log(tiny_data, tmp_path):
+    import json
+    from biosignal_autoaugment.models import LateFusionCNN
+    X, y, groups = tiny_data
+    moved = {}
+    for fusion_lr in (None, 0.1):
+        torch.manual_seed(0)
+        model = LateFusionCNN()
+        cfg = TrainConfig(epochs=2, batch_size=8, device="cpu", lr=1e-5, fusion_lr=fusion_lr)
+        run_loso(X, y, groups, lambda: model, cfg=cfg, subjects=["s0"], verbose=False)
+        moved[fusion_lr] = model.fusion_scores.detach().abs().max().item()
+    assert moved[None] < 1e-3 < moved[0.1]          # at lr 1e-5 the weights barely move
+    path = str(tmp_path / "fusion.csv")
+    cfg = TrainConfig(epochs=1, batch_size=8, device="cpu")
+    run_loso(X, y, groups, lambda: LateFusionCNN(), cfg=cfg, results_csv=path, verbose=False)
+    run_loso(X, y, groups, lambda: LateFusionCNN(), cfg=cfg, results_csv=path, verbose=False)   # resume
+    recs = [json.loads(line) for line in open(path[:-4] + "_fusion.jsonl")]
+    assert [r["subject"] for r in recs] == ["s0", "s1", "s2"]
+    for r in recs:
+        assert set(r["weights"]) == set(r["branch_accuracy"]) == {"eda", "emg", "ecg"}
+        assert sum(r["weights"].values()) == pytest.approx(1.0)
+        assert all(0.0 <= a <= 1.0 for a in r["branch_accuracy"].values())

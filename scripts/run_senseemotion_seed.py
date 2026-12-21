@@ -11,6 +11,8 @@ Usage:
 
 import argparse
 
+import numpy as np
+
 from biosignal_autoaugment import Augmenter
 from biosignal_autoaugment.data import load_biovid
 from biosignal_autoaugment.models import LateFusionCNN
@@ -36,16 +38,24 @@ def main():
     p.add_argument("--results", required=True)
     p.add_argument("--strategies", nargs="+", default=list(STRATEGIES), choices=STRATEGIES)
     p.add_argument("--epochs", type=int, default=100)
+    p.add_argument("--lr", type=float, default=1e-5, help="learning rate of the branches")
+    p.add_argument("--suffix", default=SUFFIX, help="end of the run name, e.g. hpo_lr3e-5")
+    p.add_argument("--n-subjects", type=int, default=None,
+                   help="test only this many subjects, drawn at random (always the same ones)")
     a = p.parse_args()
 
     X, y, g = load_biovid(a.data, classes=(0, 3))
+    subjects = None
+    if a.n_subjects:
+        subjects = sorted(np.random.default_rng(0).choice(np.unique(g), a.n_subjects, replace=False))
+        print("test subjects:", [str(s) for s in subjects], flush=True)
     for strategy in a.strategies:
-        cfg = T.TrainConfig(lr=1e-5, lr_decay=1.0, epochs=a.epochs, batch_size=100, seed=a.seed,
+        cfg = T.TrainConfig(lr=a.lr, lr_decay=1.0, epochs=a.epochs, batch_size=100, seed=a.seed,
                             num_workers=a.workers, fusion_lr=1e-3)
-        T.run_experiment(f"{PREFIX}_{strategy}_{SUFFIX}_seed{a.seed}", X, y, g,
+        T.run_experiment(f"{PREFIX}_{strategy}_{a.suffix}_seed{a.seed}", X, y, g,
                          lambda: LateFusionCNN(n_classes=2, length=X.shape[2]),
                          transform=make_transform(strategy), cfg=cfg, results_dir=a.results, verbose=True,
-                         robustness={"all": [0, 1, 2], "eda": [0]})
+                         robustness={"all": [0, 1, 2], "eda": [0]}, subjects=subjects)
 
 
 if __name__ == "__main__":
